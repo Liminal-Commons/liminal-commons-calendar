@@ -53,6 +53,13 @@ Plain chat = quick conversational turn (5 min cap). `/hermes` = long background 
 
 ## Dev helpers
 
+### Site e2e + event moderation
+
+```bash
+python scripts/e2e_calendar.py            # HTTP health gate, exit 0 = green
+TYPESAFE_API_KEY=... python scripts/moderate_event.py event.json
+```
+
 ### Windows
 
 ```powershell

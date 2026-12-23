@@ -56,8 +56,25 @@ DEFAULT_AGENT = "hermes"
 
 HERMES_BIN = os.environ.get("HERMES_BIN", "hermes")
 HERMES_PROFILE = os.environ.get("HERMES_PROFILE", "coding")
-CHAT_TIMEOUT = int(os.environ.get("CHAT_TIMEOUT", "300"))
-HISTORY_LIMIT = int(os.environ.get("HISTORY_LIMIT", "12"))
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        print(f"Warning: {name} is not numeric; using default {default}")
+        return default
+
+
+CHAT_TIMEOUT = _int_env("CHAT_TIMEOUT", 300)
+HISTORY_LIMIT = _int_env("HISTORY_LIMIT", 12)
+
+# Sender allowlist: comma-separated Telegram user ids. Unset = allow all
+# (documented; set ERIK_TELEGRAM_USER_ID once Erik's id is known).
+ALLOWLIST = frozenset(
+    uid.strip() for uid in os.environ.get("ERIK_TELEGRAM_USER_ID", "").split(",") if uid.strip().isdigit()
+)
+SENDER_FILTER = filters.User(user_id=[int(uid) for uid in ALLOWLIST]) if ALLOWLIST else None
 
 SYSTEM_PROMPT = os.environ.get(
     "ERIK_SYSTEM_PROMPT",
@@ -480,16 +497,20 @@ def main() -> None:
     init_db()
     app = Application.builder().token(TOKEN).build()
 
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_cmd))
-    app.add_handler(CommandHandler("opencode", opencode_cmd))
-    app.add_handler(CommandHandler("hermes", hermes_cmd))
-    app.add_handler(CommandHandler("status", status_cmd))
-    app.add_handler(CommandHandler("cancel", cancel_cmd))
-    app.add_handler(CommandHandler("history", history_cmd))
-    app.add_handler(CommandHandler("new", new_cmd))
-    app.add_handler(CommandHandler("model", model_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+    cmd_kwargs: dict = {"filters": SENDER_FILTER} if SENDER_FILTER else {}
+    app.add_handler(CommandHandler("start", start, **cmd_kwargs))
+    app.add_handler(CommandHandler("help", help_cmd, **cmd_kwargs))
+    app.add_handler(CommandHandler("opencode", opencode_cmd, **cmd_kwargs))
+    app.add_handler(CommandHandler("hermes", hermes_cmd, **cmd_kwargs))
+    app.add_handler(CommandHandler("status", status_cmd, **cmd_kwargs))
+    app.add_handler(CommandHandler("cancel", cancel_cmd, **cmd_kwargs))
+    app.add_handler(CommandHandler("history", history_cmd, **cmd_kwargs))
+    app.add_handler(CommandHandler("new", new_cmd, **cmd_kwargs))
+    app.add_handler(CommandHandler("model", model_cmd, **cmd_kwargs))
+    text_filter = filters.TEXT & ~filters.COMMAND
+    if SENDER_FILTER:
+        text_filter = text_filter & SENDER_FILTER
+    app.add_handler(MessageHandler(text_filter, on_message))
 
     print("Vibecoding gateway polling...")
     app.run_polling()

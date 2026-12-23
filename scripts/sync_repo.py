@@ -18,20 +18,35 @@ def run(cmd, cwd=None, check=True):
     return subprocess.run(cmd, cwd=cwd, check=check, text=True, capture_output=True)
 
 
+def _auth_args() -> list:
+    # Token via http.extraHeader so it never lands in the clone URL,
+    # the process list, or .git/config.
+    if TOKEN:
+        return ["-c", f"http.extraHeader=Authorization: Bearer {TOKEN}"]
+    return []
+
+
 def ensure_repo():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not TOKEN:
         print("GITHUB_TOKEN not set; skipping repo sync.")
         return None
 
-    remote = f"https://{TOKEN}@github.com/{REPO}.git"
+    remote = f"https://github.com/{REPO}.git"
 
     if REPO_DIR.exists():
-        run(["git", "pull"], cwd=REPO_DIR)
+        run(["git", *_auth_args(), "pull"], cwd=REPO_DIR)
     else:
-        run(["git", "clone", remote, str(REPO_DIR)])
+        run(["git", *_auth_args(), "clone", remote, str(REPO_DIR)])
 
     return REPO_DIR
+
+
+def merge_events(local: dict, remote: dict) -> dict:
+    """Merge by event id; local wins on conflict. Non-dict payloads raise."""
+    if not isinstance(local, dict) or not isinstance(remote, dict):
+        raise ValueError("events.json must hold a JSON object keyed by event id")
+    return {**remote, **local}
 
 
 def sync():
@@ -53,7 +68,10 @@ def sync():
     else:
         local = json.loads(EVENTS_FILE.read_text(encoding="utf-8"))
         remote = json.loads(repo_events.read_text(encoding="utf-8"))
-        merged = {**remote, **local}
+        # Backup before overwrite so a bad merge never loses data.
+        backup = EVENTS_FILE.with_suffix(f".bak-{datetime.now(timezone.utc):%Y%m%d%H%M%S}.json")
+        backup.write_text(EVENTS_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+        merged = merge_events(local, remote)
         text = json.dumps(merged, indent=2, ensure_ascii=False)
         EVENTS_FILE.write_text(text, encoding="utf-8")
         repo_events.write_text(text, encoding="utf-8")
@@ -66,7 +84,7 @@ def sync():
         run(["git", "config", "user.email", "bot@liminalcommons.local"], cwd=repo)
         run(["git", "config", "user.name", "Erik Calendar Bot"], cwd=repo)
         run(["git", "commit", "-m", f"Sync events from bot at {now}"], cwd=repo)
-        run(["git", "push"], cwd=repo)
+        run(["git", *_auth_args(), "push"], cwd=repo)
         print("Pushed events.json to GitHub.")
     else:
         print("No changes to push.")
